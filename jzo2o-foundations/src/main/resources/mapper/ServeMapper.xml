@@ -3,5 +3,15 @@
 <mapper namespace="com.jzo2o.foundations.mapper.ServeMapper">
 
 
-
+    <select id="queryPageByRegionId" resultType="com.jzo2o.foundations.model.dto.response.ServeResDTO">
+        select s.*,
+               si.serve_type_id as serveTypeId,
+               si.name as serveItemName,
+               si.reference_price as referencePrice,
+               st.name as serveTypeName
+        from serve s
+                 join serve_item si on s.serve_item_id = si.id
+                 join serve_type st on si.serve_type_id = st.id
+        where s.region_id = #{regionId};
+    </select>
 </mapper>
