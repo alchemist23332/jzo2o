@@ -28,4 +28,29 @@ public interface ServeMapper extends BaseMapper<Serve> {
      * @return
      */
     List<ServeResDTO> queryPageByRegionId(Long regionId);
+
+    /**
+     * 查询服务类型与服务项
+     *
+     * @param regionId
+     * @return
+     */
+    List<ServeCategoryResDTO> queryActiveServeItemCategory(Long regionId);
+
+    /**
+     * 查询上架且正在热门的服务项目
+     *
+     * @param regionId
+     * @return
+     */
+    List<ServeAggregationSimpleResDTO> queryHotServeItem(Long regionId);
+
+
+    /**
+     * 查询服务聚合信息
+     *
+     * @param regionId
+     * @return
+     */
+    List<ServeAggregationTypeSimpleResDTO> serveTypeList(Long regionId);
 }

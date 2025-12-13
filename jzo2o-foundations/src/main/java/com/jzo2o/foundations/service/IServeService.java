@@ -6,6 +6,9 @@ import com.jzo2o.foundations.model.domain.Serve;
 import com.jzo2o.foundations.model.domain.ServeItem;
 import com.jzo2o.foundations.model.dto.request.ServePageQueryReqDTO;
 import com.jzo2o.foundations.model.dto.request.ServeUpsertReqDTO;
+import com.jzo2o.foundations.model.dto.response.ServeAggregationSimpleResDTO;
+import com.jzo2o.foundations.model.dto.response.ServeAggregationTypeSimpleResDTO;
+import com.jzo2o.foundations.model.dto.response.ServeCategoryResDTO;
 import com.jzo2o.foundations.model.dto.response.ServeResDTO;
 
 import java.util.List;
@@ -43,4 +46,35 @@ public interface IServeService extends IService<Serve> {
     void offSale(Long id);
 
 
+    /**
+     * 查询首页信息
+     *
+     * @param regionId
+     * @return
+     */
+    List<ServeCategoryResDTO> firstPageServeList(Long regionId);
+
+    /**
+     * 查询上架且正在热门的服务项目
+     *
+     * @param regionId
+     * @return
+     */
+    List<ServeAggregationSimpleResDTO> queryHotServeItem(Long regionId);
+
+    /**
+     * 根据id查询服务
+     *
+     * @param id
+     * @return
+     */
+    ServeAggregationSimpleResDTO findById(Long id);
+
+    /**
+     * 查询当前区域下上架服务对应的分类
+     *
+     * @param regionId
+     * @return
+     */
+    List<ServeAggregationTypeSimpleResDTO> serveTypeList(Long regionId);
 }

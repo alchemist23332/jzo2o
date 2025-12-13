@@ -14,4 +14,62 @@
                  join serve_type st on si.serve_type_id = st.id
         where s.region_id = #{regionId};
     </select>
+    <resultMap id="myMap1" type="com.jzo2o.foundations.model.dto.response.ServeCategoryResDTO">
+        <result property="serveTypeId" column="serveTypeId"/>
+        <result property="serveTypeName" column="serveTypeName"/>
+        <result property="serveTypeIcon" column="serveTypeIcon"/>
+        <result property="serveTypeSortNum" column="serveTypeSortNum"/>
+        <result property="cityCode" column="cityCode"/>
+        <collection property="serveResDTOList" ofType="com.jzo2o.foundations.model.dto.response.ServeSimpleResDTO">
+            <result property="id" column="id"/>
+            <result property="serveItemId" column="serveItemId"/>
+            <result property="serveItemName" column="serveItemName"/>
+            <result property="serveItemIcon" column="serveItemIcon"/>
+            <result property="serveItemSortNum" column="serveItemSortNum"/>
+        </collection>
+    </resultMap>
+    <select id="queryActiveServeItemCategory" resultMap="myMap1">
+        select st.id as serveTypeId,
+               st.name as serveTypeName,
+               st.serve_type_icon as serveTypeIcon,
+               st.sort_num as serveTypeSortNum,
+               s.city_code as cityCode,
+               s.id as id,
+               si.id as serveItemId,
+               si.name as serveItemName,
+               si.serve_item_icon as serveItemIcon,
+               si.sort_num as serveItemSortNum
+        from serve s
+                 join serve_item si on s.serve_item_id = si.id
+                 join serve_type st on si.serve_type_id = st.id
+        where s.region_id = #{regionId} and s.sale_status = 2
+        order by st.sort_num asc ,si.sort_num asc;
+    </select>
+    <select id="queryHotServeItem"
+            resultType="com.jzo2o.foundations.model.dto.response.ServeAggregationSimpleResDTO">
+        select  s.id as id,
+                s.serve_item_id as serveItemId,
+                si.name as serveItemName,
+                si.img as serveItemImg,
+                si.unit as unit,
+                s.price as price,
+                si.detail_img as detailImg,
+                s.city_code as cityCode
+        from serve s
+                 join serve_item si on s.serve_item_id = si.id
+        where s.region_id = #{regionId} and s.sale_status = 2 and s.is_hot = 1
+        order by s.update_time desc
+    </select>
+    <select id="serveTypeList"
+            resultType="com.jzo2o.foundations.model.dto.response.ServeAggregationTypeSimpleResDTO">
+        select  st.id as serveTypeId,
+                st.name as serveTypeName,
+                st.img as serveTypeImg,
+                st.sort_num as serveTypeSortNum
+        from serve s
+                 join serve_item si on s.serve_item_id = si.id
+                 join serve_type st on si.serve_type_id = st.id
+        where s.region_id = #{regionId} and s.sale_status = 2 and st.active_status = 2
+        group by st.id;
+    </select>
 </mapper>

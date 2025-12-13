@@ -13,6 +13,9 @@ import com.jzo2o.foundations.model.domain.Serve;
 import com.jzo2o.foundations.model.domain.ServeItem;
 import com.jzo2o.foundations.model.dto.request.ServePageQueryReqDTO;
 import com.jzo2o.foundations.model.dto.request.ServeUpsertReqDTO;
+import com.jzo2o.foundations.model.dto.response.ServeAggregationSimpleResDTO;
+import com.jzo2o.foundations.model.dto.response.ServeAggregationTypeSimpleResDTO;
+import com.jzo2o.foundations.model.dto.response.ServeCategoryResDTO;
 import com.jzo2o.foundations.model.dto.response.ServeResDTO;
 import com.jzo2o.foundations.service.IServeService;
 import com.jzo2o.mysql.utils.PageHelperUtils;
@@ -20,7 +23,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -120,5 +125,86 @@ public class ServeServiceImpl extends ServiceImpl<ServeMapper, Serve> implements
         updateById(serve);
     }
 
+    /**
+     * 查询首页信息
+     *
+     * @param regionId
+     * @return
+     */
+    @Override
+    public List<ServeCategoryResDTO> firstPageServeList(Long regionId) {
+        //查询该区域是否启用
+        Region region = regionMapper.selectById(regionId);
+        if (ObjectUtil.isEmpty(region) || region.getActiveStatus() != 2) {
+            return Collections.emptyList();
+        }
+        //查询该区域启用的服务项目与服务类型
+        List<ServeCategoryResDTO> serveList = baseMapper.queryActiveServeItemCategory(regionId);
+        //截取前两个种类的服务项目
+        List<ServeCategoryResDTO> dtoList = serveList.stream().limit(2).collect(Collectors.toList());
+        //截取前四个服务项
+        dtoList.forEach(dto -> {
+            dto.setServeResDTOList(dto.getServeResDTOList().stream().limit(4).collect(Collectors.toList()));
+        });
+        return dtoList;
+    }
 
+    /**
+     * 查询上架且正在热门的服务项目
+     *
+     * @param regionId
+     * @return
+     */
+    @Override
+    public List<ServeAggregationSimpleResDTO> queryHotServeItem(Long regionId) {
+        //查询该区域是否启用
+        Region region = regionMapper.selectById(regionId);
+        if (ObjectUtil.isEmpty(region) || region.getActiveStatus() != 2) {
+            return Collections.emptyList();
+        }
+        return baseMapper.queryHotServeItem(regionId);
+    }
+
+    /**
+     * 根据id查询服务
+     *
+     * @param id
+     * @return
+     */
+    @Override
+    public ServeAggregationSimpleResDTO findById(Long id) {
+        Serve serve = baseMapper.selectById(id);
+        if(ObjectUtil.isEmpty(serve) || serve.getSaleStatus() != 2) {
+            throw new ForbiddenOperationException("该服务不存在或未上架");
+        }
+        ServeItem serveItem = serveItemMapper.selectById(serve.getServeItemId());
+        if(ObjectUtil.isEmpty(serveItem) || serveItem.getActiveStatus() != 2){
+            throw new ForbiddenOperationException("该服务项不存在或未启用");
+        }
+        //将两部分内容组装成返回结果
+        ServeAggregationSimpleResDTO dto = BeanUtil.toBean(serve, ServeAggregationSimpleResDTO.class);
+        dto.setServeItemName(serveItem.getName());
+        dto.setServeItemImg(serveItem.getImg());
+        dto.setDetailImg(serveItem.getDetailImg());
+        dto.setUnit(serveItem.getUnit());
+
+        return dto;
+
+    }
+
+    /**
+     * 查询当前区域下上架服务对应的分类
+     *
+     * @param regionId
+     * @return
+     */
+    @Override
+    public List<ServeAggregationTypeSimpleResDTO> serveTypeList(Long regionId) {
+        //查询该区域是否启用
+        Region region = regionMapper.selectById(regionId);
+        if (ObjectUtil.isEmpty(region) || region.getActiveStatus() != 2) {
+            return Collections.emptyList();
+        }
+        return baseMapper.serveTypeList(regionId);
+    }
 }
