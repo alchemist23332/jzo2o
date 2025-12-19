@@ -53,4 +53,12 @@ public interface ServeMapper extends BaseMapper<Serve> {
      * @return
      */
     List<ServeAggregationTypeSimpleResDTO> serveTypeList(Long regionId);
+
+    /**
+     * 查询服务详情
+     *
+     * @param id
+     * @return
+     */
+    ServeAggregationResDTO findServeDetailById(Long id);
 }

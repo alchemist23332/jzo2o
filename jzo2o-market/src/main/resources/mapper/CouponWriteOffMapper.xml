@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.jzo2o.market.mapper.CouponWriteOffMapper">
+
+    <select id="countActivityNum" resultType="com.jzo2o.market.model.dto.response.CountResDTO">
+        SELECT
+        activity_id AS activityId,
+        COUNT(*) AS num
+        FROM coupon_write_off
+        WHERE activity_id IN
+        <foreach item="item" collection="idList" separator="," open="(" close=")" index="">
+            #{item}
+        </foreach>
+        GROUP BY activity_id
+    </select>
+</mapper>

@@ -1,16 +1,15 @@
 package com.jzo2o.foundations.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
+import com.jzo2o.api.foundations.dto.response.ServeAggregationResDTO;
 import com.jzo2o.common.model.PageResult;
 import com.jzo2o.foundations.model.domain.Serve;
 import com.jzo2o.foundations.model.domain.ServeItem;
 import com.jzo2o.foundations.model.dto.request.ServePageQueryReqDTO;
 import com.jzo2o.foundations.model.dto.request.ServeUpsertReqDTO;
-import com.jzo2o.foundations.model.dto.response.ServeAggregationSimpleResDTO;
-import com.jzo2o.foundations.model.dto.response.ServeAggregationTypeSimpleResDTO;
-import com.jzo2o.foundations.model.dto.response.ServeCategoryResDTO;
-import com.jzo2o.foundations.model.dto.response.ServeResDTO;
+import com.jzo2o.foundations.model.dto.response.*;
 
+import java.io.IOException;
 import java.util.List;
 
 public interface IServeService extends IService<Serve> {
@@ -77,4 +76,22 @@ public interface IServeService extends IService<Serve> {
      * @return
      */
     List<ServeAggregationTypeSimpleResDTO> serveTypeList(Long regionId);
+
+    /**
+     * 搜索服务
+     *
+     * @param cityCode
+     * @param keyword
+     * @param serveTypeId
+     * @return
+     */
+    List<ServeSimpleResDTO> search(String cityCode, String keyword, Long serveTypeId) throws IOException;
+
+    /**
+     * 查询服务详情
+     *
+     * @param id
+     * @return
+     */
+    ServeAggregationResDTO findServeDetailById(Long id);
 }
