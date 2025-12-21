@@ -1,6 +1,7 @@
 package com.jzo2o.market.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
+import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.db.DbRuntimeException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -20,6 +21,7 @@ import com.jzo2o.market.enums.CouponStatusEnum;
 import com.jzo2o.market.mapper.CouponMapper;
 import com.jzo2o.market.model.domain.Activity;
 import com.jzo2o.market.model.domain.Coupon;
+import com.jzo2o.market.model.domain.CouponUseBack;
 import com.jzo2o.market.model.domain.CouponWriteOff;
 import com.jzo2o.market.model.dto.request.CouponOperationPageQueryReqDTO;
 import com.jzo2o.market.model.dto.request.SeizeCouponReqDTO;
@@ -34,6 +36,7 @@ import com.jzo2o.mvc.utils.UserContext;
 import com.jzo2o.mysql.utils.PageUtils;
 import com.jzo2o.redis.utils.RedisSyncQueueUtils;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
@@ -172,5 +175,123 @@ public class CouponServiceImpl extends ServiceImpl<CouponMapper, Coupon> impleme
                 .orderByDesc(Coupon::getCreateTime)
                 .list();
         return BeanUtil.copyToList(list, CouponInfoResDTO.class);
+    }
+
+    /**
+     * 获取可用优惠券
+     *
+     * @param totalAmount 订单金额
+     * @return 可用优惠券列表
+     */
+    @Override
+    public List<AvailableCouponsResDTO> getAvailable(BigDecimal totalAmount) {
+        //1. 查询优惠券
+        List<Coupon> couponList = this.lambdaQuery()
+                .eq(Coupon::getUserId, UserContext.currentUserId())
+                .eq(Coupon::getStatus, CouponStatusEnum.NO_USE.getStatus())
+                .le(Coupon::getAmountCondition, totalAmount)
+                .gt(Coupon::getValidityTime, LocalDateTime.now())
+                .list();
+        //2. 优惠金额：小于订单金额
+        couponList = couponList.stream().map(
+                e-> e.setDiscountAmount(CouponUtils.calDiscountAmount(e, totalAmount)))
+                .filter(e->e.getDiscountAmount().compareTo(BigDecimal.ZERO) > 0 &&
+                        e.getDiscountAmount().compareTo(e.getAmountCondition()) < 0)
+                .sorted(Comparator.comparing(Coupon::getDiscountAmount).reversed())
+                .collect(Collectors.toList());
+
+        return BeanUtil.copyToList(couponList, AvailableCouponsResDTO.class);
+    }
+
+    /**
+     * 使用优惠券
+     *
+     * @param couponUseReqDTO 使用优惠券参数
+     * @return 使用结果
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public CouponUseResDTO use(CouponUseReqDTO couponUseReqDTO) {
+        //1. 校验优惠券
+        Coupon coupon = this.lambdaQuery()
+                .eq(Coupon::getId, couponUseReqDTO.getId())
+                .eq(Coupon::getUserId, UserContext.currentUserId())
+                .eq(Coupon::getStatus, CouponStatusEnum.NO_USE.getStatus())
+                .le(Coupon::getAmountCondition, couponUseReqDTO.getTotalAmount())
+                .gt(Coupon::getValidityTime, LocalDateTime.now())
+                .one();
+        if (ObjectUtil.isEmpty(coupon)) {
+            throw new ForbiddenOperationException("优惠券不存在或者已使用");
+        }
+        //2. 使用优惠券,并更新两表
+        coupon.setStatus(CouponStatusEnum.USED.getStatus());
+        coupon.setUseTime(LocalDateTime.now());
+        coupon.setOrdersId(couponUseReqDTO.getOrdersId().toString());
+        this.updateById(coupon);
+        CouponWriteOff couponWriteOff = CouponWriteOff.builder()
+                .couponId(coupon.getId())
+                .userId(UserContext.currentUserId())
+                .ordersId(couponUseReqDTO.getOrdersId())
+                .activityId(coupon.getActivityId())
+                .writeOffTime(LocalDateTime.now())
+                .writeOffManPhone(coupon.getUserPhone())
+                .writeOffManName(coupon.getUserName())
+                .build();
+        couponWriteOffService.save(couponWriteOff);
+        //3. 优惠券使用后，返回优惠金额
+        BigDecimal bigDecimal = CouponUtils.calDiscountAmount(coupon, couponUseReqDTO.getTotalAmount());
+        CouponUseResDTO couponUseResDTO = new CouponUseResDTO();
+        couponUseResDTO.setDiscountAmount(bigDecimal);
+        return couponUseResDTO;
+    }
+
+    /**
+     * 退回优惠券
+     *
+     * @param couponUseBackReqDTO 优惠券
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void useBack(CouponUseBackReqDTO couponUseBackReqDTO) {
+        //1. 检查优惠券是否有核销记录，没有则不需要退回
+        CouponWriteOff writeOff = couponWriteOffService.lambdaQuery()
+                .eq(CouponWriteOff::getUserId, UserContext.currentUserId())
+                .eq(CouponWriteOff::getOrdersId, couponUseBackReqDTO.getOrdersId())
+                .one();
+        if (ObjectUtil.isEmpty(writeOff)) {
+            throw new ForbiddenOperationException("优惠券不存在或者未使用");
+        }
+        //2. 退回优惠券
+        //2.1在优惠券退回表中添加记录
+        CouponUseBack couponUseBack = new CouponUseBack();
+        couponUseBack.setCouponId(writeOff.getCouponId());
+        couponUseBack.setUserId(couponUseBackReqDTO.getUserId());
+        couponUseBack.setUseBackTime(LocalDateTime.now());
+        couponUseBack.setWriteOffTime(writeOff.getWriteOffTime());
+        couponUseBackService.save(couponUseBack);
+        //2.2 在优惠券表中修改状态
+        Coupon coupon = this.getById(writeOff.getCouponId());
+        Activity activity = activityService.getById(coupon.getActivityId());
+        if (ObjectUtil.isEmpty(coupon)){
+            throw new ForbiddenOperationException("优惠券不存在或者未使用");
+        }
+        CouponStatusEnum couponStatusEnum = coupon.getValidityTime().isAfter(LocalDateTime.now())
+                ? CouponStatusEnum.NO_USE : CouponStatusEnum.INVALID;
+        couponStatusEnum = activity.getStatus() == ActivityStatusEnum.VOIDED.getStatus()
+                ? CouponStatusEnum.VOIDED : couponStatusEnum;
+        boolean b = this.lambdaUpdate().eq(Coupon::getId, coupon.getId())
+                .set(Coupon::getStatus, couponStatusEnum.getStatus())
+                .set(Coupon::getUseTime, null)
+                .set(Coupon::getOrdersId, null)
+                .update();
+        if (!b) {
+            throw new ForbiddenOperationException("优惠券不存在或者未使用");
+        }
+        //3.删除优惠券核销表中的相关记录
+        boolean b1 = couponWriteOffService.removeById(writeOff.getId());
+        if (!b1) {
+            throw new ForbiddenOperationException("优惠券不存在或者未使用");
+        }
+
     }
 }

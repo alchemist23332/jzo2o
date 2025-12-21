@@ -7,6 +7,10 @@ import com.jzo2o.api.customer.AddressBookApi;
 import com.jzo2o.api.customer.dto.response.AddressBookResDTO;
 import com.jzo2o.api.foundations.ServeApi;
 import com.jzo2o.api.foundations.dto.response.ServeAggregationResDTO;
+import com.jzo2o.api.market.CouponApi;
+import com.jzo2o.api.market.dto.request.CouponUseReqDTO;
+import com.jzo2o.api.market.dto.response.AvailableCouponsResDTO;
+import com.jzo2o.api.market.dto.response.CouponUseResDTO;
 import com.jzo2o.api.trade.NativePayApi;
 import com.jzo2o.api.trade.TradingApi;
 import com.jzo2o.api.trade.dto.request.NativePayReqDTO;
@@ -31,14 +35,18 @@ import com.jzo2o.orders.manager.model.dto.response.PlaceOrderResDTO;
 import com.jzo2o.orders.manager.porperties.TradeProperties;
 import com.jzo2o.orders.manager.service.IOrdersCreateService;
 import com.jzo2o.redis.annotations.Lock;
+import io.seata.spring.annotation.GlobalTransactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * <p>
@@ -58,8 +66,21 @@ public class OrdersCreateServiceImpl extends ServiceImpl<OrdersMapper, Orders> i
     private final NativePayApi nativePayApi;
     private final TradeProperties tradeProperties;
     private final TradingApi tradingApi;
+    private final CouponApi couponApi;
     @Autowired
     private IOrdersCreateService owner;
+
+    @Override
+    public List<AvailableCouponsResDTO> getAvailableCoupons(Long serveId, Integer purNum) {
+        ServeAggregationResDTO dto = serveApi.findById(serveId);
+        List<AvailableCouponsResDTO> coupons = new ArrayList<>();
+        if (ObjectUtil.isNotNull(dto)) {
+            BigDecimal totalAmount = dto.getPrice().multiply(new BigDecimal(purNum));
+            //查询用户可用优惠券
+            coupons = couponApi.getAvailable(totalAmount);
+        }
+        return coupons;
+    }
 
     @Override
     public OrdersPayResDTO getPayResultFromTradServer(Long id) {
@@ -205,10 +226,42 @@ public class OrdersCreateServiceImpl extends ServiceImpl<OrdersMapper, Orders> i
         orders.setSortBy(DateUtils.toEpochMilli(placeOrderReqDTO.getServeStartTime()) + orders.getId() % 100000);//排序字段
 
         //4. 保存到数据表
-        save(orders);
+        if (placeOrderReqDTO.getCouponId() != null) {
+            saveOrdersWithCoupon(orders, placeOrderReqDTO.getCouponId());
+        } else {
+            saveOrdersWithOutCoupon(orders);
+        }
 
         //5.返回
         return new PlaceOrderResDTO(orders.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void saveOrdersWithOutCoupon(Orders orders) {
+        save(orders);
+    }
+
+    /**
+     * 保存订单(带优惠券)
+     *
+     * @param orders   订单信息
+     * @param couponId 优惠券id
+     */
+    @Override
+    @GlobalTransactional
+    public void saveOrdersWithCoupon(Orders orders, Long couponId) {
+        //1. 调用优惠券微服务核销优惠券
+        CouponUseReqDTO dto = new CouponUseReqDTO();
+        dto.setId(couponId);
+        dto.setTotalAmount(orders.getTotalAmount());
+        dto.setOrdersId(orders.getId());
+        CouponUseResDTO resDTO = couponApi.use(dto);
+        //2. 修改订单的优惠金额和实付金额
+        orders.setDiscountAmount(resDTO.getDiscountAmount());
+        orders.setRealPayAmount(orders.getTotalAmount().subtract(orders.getDiscountAmount()));
+        //3. 创建订单
+        save(orders);
     }
 
     private Long generateOrderId() {

@@ -42,4 +42,16 @@ public interface IOrdersCreateService extends IService<Orders> {
     OrdersPayResDTO pay(Long id, OrdersPayReqDTO ordersPayReqDTO);
 
     OrdersPayResDTO getPayResultFromTradServer(Long id);
+
+    List<AvailableCouponsResDTO> getAvailableCoupons(Long serveId, Integer purNum);
+
+    void saveOrdersWithOutCoupon(Orders orders);
+
+    /**
+     * 保存订单(带优惠券)
+     *
+     * @param orders 订单信息
+     * @param couponId 优惠券id
+     */
+    void saveOrdersWithCoupon(Orders orders, Long couponId);
 }

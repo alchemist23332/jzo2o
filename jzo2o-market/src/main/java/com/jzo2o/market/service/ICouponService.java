@@ -57,4 +57,27 @@ public interface ICouponService extends IService<Coupon> {
      * @return 优惠券列表
      */
     List<CouponInfoResDTO> queryForList(Long lastId, Long userId, Integer status);
+
+    /**
+     * 获取可用优惠券
+     *
+     * @param totalAmount 订单金额
+     * @return 可用优惠券列表
+     */
+    List<AvailableCouponsResDTO> getAvailable(BigDecimal totalAmount);
+
+    /**
+     * 使用优惠券
+     *
+     * @param couponUseReqDTO 使用优惠券参数
+     * @return 使用结果
+     */
+    CouponUseResDTO use(CouponUseReqDTO couponUseReqDTO);
+
+    /**
+     * 退回优惠券
+     *
+     * @param couponUseBackReqDTO 优惠券
+     */
+    void useBack(CouponUseBackReqDTO couponUseBackReqDTO);
 }

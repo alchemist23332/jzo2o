@@ -38,6 +38,12 @@ public class ConsumerOrdersController {
     @Autowired
     private IOrdersCreateService ordersCreateService;
 
+    @ApiOperation("获取可用优惠券")
+    @GetMapping("/getAvailableCoupons")
+    public List<AvailableCouponsResDTO> getCoupons(Long serveId,Integer purNum) {
+        return ordersCreateService.getAvailableCoupons(serveId, purNum);
+    }
+
     @ApiOperation("取消订单")
     @PutMapping("/cancel")
     public void cancel(@RequestBody OrderCancelReqDTO orderCancelReqDTO) {
