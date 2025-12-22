@@ -1,6 +1,7 @@
 package com.jzo2o.orders.manager.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
+import cn.hutool.core.collection.CollectionUtil;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.OrderItem;
@@ -12,6 +13,7 @@ import com.jzo2o.api.orders.dto.response.OrderSimpleResDTO;
 import com.jzo2o.common.enums.EnableStatusEnum;
 import com.jzo2o.common.expcetions.ForbiddenOperationException;
 import com.jzo2o.common.utils.ObjectUtils;
+import com.jzo2o.orders.base.config.OrderStateMachine;
 import com.jzo2o.orders.base.enums.OrderRefundStatusEnum;
 import com.jzo2o.orders.base.enums.OrderStatusEnum;
 import com.jzo2o.orders.base.mapper.OrdersCanceledMapper;
@@ -26,6 +28,7 @@ import com.jzo2o.orders.base.service.IOrdersCommonService;
 import com.jzo2o.orders.manager.model.dto.OrderCancelDTO;
 import com.jzo2o.orders.manager.service.IOrdersManagerService;
 import com.jzo2o.orders.manager.strategy.OrderCancelStrategyManager;
+import com.jzo2o.redis.helper.CacheHelper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -33,8 +36,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 import static com.jzo2o.orders.base.constants.FieldConstants.SORT_BY;
+import static com.jzo2o.orders.base.constants.RedisConstants.RedisKey.ORDERS;
 
 /**
  * <p>
@@ -49,6 +55,10 @@ import static com.jzo2o.orders.base.constants.FieldConstants.SORT_BY;
 public class OrdersManagerServiceImpl extends ServiceImpl<OrdersMapper, Orders> implements IOrdersManagerService {
     @Autowired
     private OrderCancelStrategyManager orderCancelStrategyManager;
+    @Autowired
+    private OrderStateMachine orderStateMachine;
+    @Autowired
+    private CacheHelper cacheHelper;
 
     /**
      * 订单取消
@@ -84,20 +94,39 @@ public class OrdersManagerServiceImpl extends ServiceImpl<OrdersMapper, Orders> 
      */
     @Override
     public List<OrderSimpleResDTO> consumerQueryList(Long currentUserId, Integer ordersStatus, Long sortBy) {
-        //1.构件查询条件
-        LambdaQueryWrapper<Orders> queryWrapper = Wrappers.<Orders>lambdaQuery()
+        List<Orders> list = this.lambdaQuery()
+                .select(Orders::getId)
                 .eq(ObjectUtils.isNotNull(ordersStatus), Orders::getOrdersStatus, ordersStatus)
                 .lt(ObjectUtils.isNotNull(sortBy), Orders::getSortBy, sortBy)
                 .eq(Orders::getUserId, currentUserId)
-                .eq(Orders::getDisplay, EnableStatusEnum.ENABLE.getStatus());
-        Page<Orders> queryPage = new Page<>();
-        queryPage.addOrder(OrderItem.desc(SORT_BY));
-        queryPage.setSearchCount(false);
+                .eq(Orders::getDisplay, EnableStatusEnum.ENABLE.getStatus())
+                .orderByDesc(Orders::getSortBy)
+                .last("limit 10")
+                .list();
+        List<Long> idList = list.stream().map(Orders::getId).collect(Collectors.toList());
+        //使用缓存
+        String redisKey = String.format(ORDERS, currentUserId);
+        CacheHelper.BatchDataQueryExecutor<Long, OrderSimpleResDTO> batchDataQueryExecutor = new CacheHelper.BatchDataQueryExecutor<Long, OrderSimpleResDTO>() {
 
-        //2.查询订单列表
-        Page<Orders> ordersPage = baseMapper.selectPage(queryPage, queryWrapper);
-        List<Orders> records = ordersPage.getRecords();
-        List<OrderSimpleResDTO> orderSimpleResDTOS = BeanUtil.copyToList(records, OrderSimpleResDTO.class);
+            /**
+             * 查询key对应的值
+             *
+             * @param objectIds 没有命中的对象id列表
+             * @param clazz     数据转换类型
+             * @return
+             */
+            @Override
+            public Map<Long, OrderSimpleResDTO> execute(List<Long> objectIds, Class<OrderSimpleResDTO> clazz) {
+                List<Orders> orders = baseMapper.selectBatchIds(objectIds);
+                if (CollectionUtil.isEmpty( orders)) {
+                    return Map.of();
+                }
+                return orders.stream().collect(Collectors.toMap(Orders::getId, order ->
+                    BeanUtil.toBean(order, OrderSimpleResDTO.class)
+                ));
+            }
+        };
+        List<OrderSimpleResDTO> orderSimpleResDTOS = cacheHelper.batchGet(redisKey, idList, batchDataQueryExecutor, OrderSimpleResDTO.class, 600L);
         return orderSimpleResDTOS;
 
     }
@@ -109,8 +138,9 @@ public class OrdersManagerServiceImpl extends ServiceImpl<OrdersMapper, Orders> 
      */
     @Override
     public OrderResDTO getDetail(Long id) {
-        Orders orders = queryById(id);
-        OrderResDTO orderResDTO = BeanUtil.toBean(orders, OrderResDTO.class);
+        String json = orderStateMachine.getCurrentSnapshotCache(id.toString());
+        OrderSnapshotDTO bean = JSONUtil.toBean(json, OrderSnapshotDTO.class);
+        OrderResDTO orderResDTO = BeanUtil.toBean(bean, OrderResDTO.class);
         return orderResDTO;
     }
 

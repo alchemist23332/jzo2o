@@ -23,11 +23,14 @@ import com.jzo2o.common.expcetions.ForbiddenOperationException;
 import com.jzo2o.common.utils.DateUtils;
 import com.jzo2o.common.utils.StringUtils;
 import com.jzo2o.mvc.utils.UserContext;
+import com.jzo2o.orders.base.config.OrderStateMachine;
 import com.jzo2o.orders.base.constants.RedisConstants;
 import com.jzo2o.orders.base.enums.OrderPayStatusEnum;
+import com.jzo2o.orders.base.enums.OrderStatusChangeEventEnum;
 import com.jzo2o.orders.base.enums.OrderStatusEnum;
 import com.jzo2o.orders.base.mapper.OrdersMapper;
 import com.jzo2o.orders.base.model.domain.Orders;
+import com.jzo2o.orders.base.model.dto.OrderSnapshotDTO;
 import com.jzo2o.orders.manager.model.dto.request.OrdersPayReqDTO;
 import com.jzo2o.orders.manager.model.dto.request.PlaceOrderReqDTO;
 import com.jzo2o.orders.manager.model.dto.response.OrdersPayResDTO;
@@ -69,6 +72,8 @@ public class OrdersCreateServiceImpl extends ServiceImpl<OrdersMapper, Orders> i
     private final CouponApi couponApi;
     @Autowired
     private IOrdersCreateService owner;
+    @Autowired
+    private OrderStateMachine orderStateMachine;
 
     @Override
     public List<AvailableCouponsResDTO> getAvailableCoupons(Long serveId, Integer purNum) {
@@ -93,24 +98,19 @@ public class OrdersCreateServiceImpl extends ServiceImpl<OrdersMapper, Orders> i
             //2.查询支付结果
             TradingResDTO tradingResDTO = tradingApi.findTradResultByTradingOrderNo(orders.getTradingOrderNo());
             TradingStateEnum tradingState = tradingResDTO.getTradingState();
-            boolean update = this.lambdaUpdate()
-                    //交易状态: 4-已结算  订单状态:派单中
-                    .set(ObjectUtil.equal(tradingState, TradingStateEnum.YJS), Orders::getOrdersStatus, OrderStatusEnum.DISPATCHING.getStatus())
-                    //交易状态: 3-付款失败  订单状态:已关闭
-                    .set(ObjectUtil.equal(tradingState, TradingStateEnum.FKSB), Orders::getOrdersStatus, OrderStatusEnum.CLOSED.getStatus())
-                    //交易状态: 5-取消订单  订单状态:已取消
-                    .set(ObjectUtil.equal(tradingState, TradingStateEnum.QXDD), Orders::getOrdersStatus, OrderStatusEnum.CANCELED.getStatus())
-                    //交易状态: 4-已结算  支付状态:支付成功
-                    .set(ObjectUtil.equal(tradingState, TradingStateEnum.YJS), Orders::getPayStatus, OrderPayStatusEnum.PAY_SUCCESS.getStatus())
-                    //第三方支付交易单号
-                    .set(ObjectUtil.isNotEmpty(tradingResDTO.getTransactionId()), Orders::getTransactionId, tradingResDTO.getTransactionId())
-                    //根据订单id更新
-                    .eq(Orders::getId, id)
-                    .update();
-            if (!update) {
-                log.info("更新订单:{}状态失败", orders.getId());
-                throw new CommonException("更新订单" + orders.getId() + "状态失败");
+
+            if (ObjectUtil.equal(tradingState, TradingStateEnum.YJS)) {
+                OrderSnapshotDTO orderSnapshotDTO = OrderSnapshotDTO.builder()
+                        .payTime(LocalDateTime.now())
+                        .tradingOrderNo(tradingResDTO.getTradingOrderNo())
+                        .tradingChannel(tradingResDTO.getTradingChannel())
+                        .thirdOrderId(tradingResDTO.getTransactionId())
+                        .build();
+                orderStateMachine.changeStatus(orders.getUserId(), orders.getId().toString(), OrderStatusChangeEventEnum.PAYED, orderSnapshotDTO);
+            } else {
+                //todo
             }
+
         }
         //3. 返回支付结果
         Orders newOrders = getById(id);
@@ -240,6 +240,9 @@ public class OrdersCreateServiceImpl extends ServiceImpl<OrdersMapper, Orders> i
     @Transactional(rollbackFor = Exception.class)
     public void saveOrdersWithOutCoupon(Orders orders) {
         save(orders);
+        //开启状态机
+        OrderSnapshotDTO snapshotDTO = BeanUtil.toBean(this.getById(orders.getId()), OrderSnapshotDTO.class);
+        orderStateMachine.start(orders.getUserId(), orders.getId().toString(),snapshotDTO);
     }
 
     /**
@@ -262,6 +265,10 @@ public class OrdersCreateServiceImpl extends ServiceImpl<OrdersMapper, Orders> i
         orders.setRealPayAmount(orders.getTotalAmount().subtract(orders.getDiscountAmount()));
         //3. 创建订单
         save(orders);
+        //开启状态机
+        OrderSnapshotDTO snapshotDTO = BeanUtil.toBean(this.getById(orders.getId()), OrderSnapshotDTO.class);
+        orderStateMachine.start(orders.getUserId(), orders.getId().toString(),snapshotDTO);
+
     }
 
     private Long generateOrderId() {
