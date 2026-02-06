@@ -79,6 +79,10 @@
             <groupId>com.jzo2o</groupId>
             <artifactId>jzo2o-seata</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+        </dependency>
     </dependencies>
 
     <build>

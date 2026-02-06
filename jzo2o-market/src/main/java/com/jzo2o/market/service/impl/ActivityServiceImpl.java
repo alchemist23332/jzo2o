@@ -4,6 +4,7 @@ import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.collection.CollectionUtil;
 import cn.hutool.json.JSONUtil;
+import com.github.benmanes.caffeine.cache.Cache;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
@@ -57,6 +58,7 @@ import static com.jzo2o.market.enums.ActivityStatusEnum.*;
 @Service
 public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity> implements IActivityService {
     private static final int MILLION = 1000000;
+    private static final String ACTIVITY_LIST_CACHE_KEY = "activity:list";
 
     @Resource
     private RedisTemplate redisTemplate;
@@ -71,6 +73,12 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity> i
     private CouponMapper couponMapper;
     @Autowired
     private CouponWriteOffMapper couponWriteOffMapper;
+
+    @Resource(name = "activityListCache")
+    private Cache<String, List<SeizeCouponInfoResDTO>> activityListCache;
+
+    @Resource(name = "activityInfoCache")
+    private Cache<Long, ActivityInfoResDTO> activityInfoCache;
 
 
     /**
@@ -211,6 +219,8 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity> i
         }
         List<SeizeCouponInfoResDTO> list = BeanUtil.copyToList(activityList, SeizeCouponInfoResDTO.class);
         redisTemplate.opsForValue().set(ACTIVITY_CACHE_LIST,JsonUtils.toJsonStr(list));
+        activityListCache.put(ACTIVITY_LIST_CACHE_KEY, list);
+        activityInfoCache.invalidateAll();
         // 到Redis中同步库存相关信息
 //        对于待生效的活动更新库存
         list.stream().filter(item -> item.getStatus().equals(NO_DISTRIBUTE.getStatus())).forEach(
@@ -237,8 +247,14 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity> i
      */
     @Override
     public List<SeizeCouponInfoResDTO> queryForListFromCache(Integer tabType) {
-        String object = (String) redisTemplate.opsForValue().get(ACTIVITY_CACHE_LIST);
-        List<SeizeCouponInfoResDTO> list = JsonUtils.toList(object, SeizeCouponInfoResDTO.class);
+        List<SeizeCouponInfoResDTO> list = activityListCache.getIfPresent(ACTIVITY_LIST_CACHE_KEY);
+        if (CollectionUtil.isEmpty(list)) {
+            String object = (String) redisTemplate.opsForValue().get(ACTIVITY_CACHE_LIST);
+            list = JsonUtils.toList(object, SeizeCouponInfoResDTO.class);
+            if (!CollectionUtil.isEmpty(list)) {
+                activityListCache.put(ACTIVITY_LIST_CACHE_KEY, list);
+            }
+        }
         if (CollectionUtil.isEmpty(list)) {
             return List.of();
         }
@@ -250,8 +266,9 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity> i
                 return status == NO_DISTRIBUTE.getStatus();
             }
         }).map(item -> {
-            item.setRemainNum(item.getStockNum());
-            return item;
+            SeizeCouponInfoResDTO copy = BeanUtil.toBean(item, SeizeCouponInfoResDTO.class);
+            copy.setRemainNum(copy.getStockNum());
+            return copy;
         }).collect(Collectors.toList());
     }
     /**
@@ -288,6 +305,10 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity> i
      */
     @Override
     public ActivityInfoResDTO getActivityInfoByIdFromCache(Long id) {
+        ActivityInfoResDTO cached = activityInfoCache.getIfPresent(id);
+        if (cached != null) {
+            return cached;
+        }
         //1. 缓存中获取活动信息
         String jsonString = (String) redisTemplate.opsForValue().get(ACTIVITY_CACHE_LIST);
         if (StringUtils.isEmpty(jsonString)) {
@@ -301,8 +322,12 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity> i
         }
 
         //3. 过滤出指定id的活动
-        return activityInfoResDTOList.stream()
+        ActivityInfoResDTO result = activityInfoResDTOList.stream()
                 .filter(e -> e.getId().equals(id))
                 .findFirst().orElse(null);
+        if (result != null) {
+            activityInfoCache.put(id, result);
+        }
+        return result;
     }
 }
